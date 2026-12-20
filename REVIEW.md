@@ -14,8 +14,9 @@ pr-review reads this file from the PR's base branch, never the PR's own copy.
 
 ## What counts as a defect
 
-- SAMD51-only code outside an `__SAMD51__` guard, or a source default for `CRYSTALLESS` or `USE_TINYUSB`, which only
-  `boards.txt` sets.
+- SAMD51-only code outside an `__SAMD51__` guard in code also built for SAMD21 (`cores/arduino/`, `libraries/`, a
+  variant a SAMD21 board selects), or a source default for `CRYSTALLESS` or `USE_TINYUSB`, which only `boards.txt`
+  sets.
 - An edit to a submodule's code (Adafruit_TinyUSB_Arduino, Adafruit_ZeroDMA) instead of a gitlink bump to its
   upstream fix.
 - A new CI job left out of `ci-ok`'s `needs`.
