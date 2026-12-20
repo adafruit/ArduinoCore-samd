@@ -32,9 +32,9 @@ finding with no reproducible path, or a hardware claim no document confirms, is 
 
 ## Leave to CI
 
-Do not repeat what CI and pre-commit already report (build, test, HIL, formatting, spelling and static-analysis
-failures); a cause you verified independently is still a finding. Report what they cannot see: hardware behaviour (CI
-runs no HIL), register and clock use against the documents, ISR races, and variants outside its build matrix.
+Do not repeat what CI and pre-commit already report (build and test failures, and clang-format on `test/hil/`); a cause
+you verified independently is still a finding. Report what they cannot see: hardware behaviour (CI runs no HIL),
+register and clock use against the documents, ISR races, and variants outside its build matrix.
 
 ## Limits
 
