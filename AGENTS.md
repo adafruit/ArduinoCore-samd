@@ -38,6 +38,7 @@
   SAMD51`; `SERCOM and its libraries: UART, SPI and I2C setup, pin muxing, the variants' assignments`; `USB stacks:
   the Arduino stack and the TinyUSB integration, enumeration, CDC`; `interrupts and DMA: handler and priority setup,
   shared state with ISRs, ZeroDMA`; `style: repo conventions and the clang-format scope`.
+- `pr-review` policy for this repo: `REVIEW.md`, read from the PR's base branch.
 
 ## Build and Validate
 
