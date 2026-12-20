@@ -9,11 +9,7 @@
   build.
 - Development boards: `metro_m0` (SAMD21) and `metro_m4` (SAMD51), each under both USB stacks; on hardware, the
   ci.lan farm's `metro_m4_express`.
-- Code references — runtime: `cores/arduino/` (`startup.c` clocks, `SERCOM.*`, `wiring_*`, `cortex_handlers.c`, the
-  Arduino USB stack in `USB/`); boards: `variants/<variant>/` (`variant.*`, `linker_scripts/gcc/`), `boards.txt`,
-  `platform.txt`; bundled libraries: `libraries/` (SPI and Wire on SERCOM, `Adafruit_TinyUSB_Arduino` and
-  `Adafruit_ZeroDMA` as submodules); `bootloaders/`: prebuilt bootloaders and legacy bootloader sources with their
-  own make recipes, outside both contracts.
+- `bootloaders/` is outside both contracts: prebuilt bootloaders and legacy sources with their own make recipes.
 
 ## Code Rules
 
@@ -25,8 +21,7 @@
   before changing or reviewing code that depends on it.
 - Fix the submodules' code upstream (adafruit/Adafruit_TinyUSB_Arduino, adafruit/Adafruit_ZeroDMA) and bump the
   gitlink; never edit it here.
-- `.pre-commit-config.yaml` is authoritative: the contract tests, and clang-format v15 on `test/hil/` only (the core's
-  existing code is not reformatted).
+- `.pre-commit-config.yaml` is authoritative for format; never reformat the core's existing code.
 - Keep each file's line endings.
 
 ## Skills
@@ -74,7 +69,5 @@
   for Claude Code (`@AGENTS.md`). Edit this file, not `CLAUDE.md`.
 - Skills are in `.claude/skills/<name>/SKILL.md`. Claude Code and Copilot find them there; other agents (e.g. Codex,
   which looks in `.agents/skills/`) read the skill paths listed above.
-- No symlinks anywhere in this repository (e.g. `AGENTS.md` -> `CLAUDE.md`, `.agents` -> `.claude`): a Windows clone
-  without symlink support checks them out as plain files, and the Adafruit Arduino libraries keep this layout because
-  the Arduino Library Manager rejects a release that contains one (arduino-lint rule LS005). The `no-symlinks`
-  pre-commit hook checks it.
+- No symlinks anywhere in this repository (the `no-symlinks` pre-commit hook checks it): a Windows clone without symlink
+  support checks them out as plain files.
