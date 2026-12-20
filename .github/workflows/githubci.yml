@@ -74,3 +74,13 @@ jobs:
 
     - name: Build examples
       run: python3 tools/build_all.py ${{ matrix.board }}
+
+  # the one check the branch ruleset requires: red unless every job in needs succeeded, so a new job joins needs
+  ci-ok:
+    if: always()
+    needs: [pre-commit, build]
+    runs-on: ubuntu-latest
+    steps:
+    - env:
+        RESULTS: ${{ toJSON(needs.*.result) }}
+      run: jq -e '., all(. == "success")' <<<"$RESULTS"
