@@ -16,12 +16,13 @@
 flash, restore, gdb and check take --bundle DIR, a record bundle `hil_remote.py session stage` staged,
 --build-record then inside it. restore --release passes only when the hold was released too.
 
-The last stdout line of every command but lock is JSON. Exits: 0 pass, 1 a board failed or did not run (cleaned up
-or untouched), 2 refused before any hardware access, 3 a session command (--under-hold) whose hold the lock record
-shows no live holder of, 4 a cleanup could not be proven (run and commission release the board, a session
-command keeps its hold) or the run was aborted; restore --release also exits 5 not released (the hold may still stand)
-or 6 restore failed (released). An unproven cleanup or failed restore is logged in the board's cleanup log; when that
-write fails, the JSON says so in cleanupLog, logError, lock or error.
+Every command but lock ends stdout with a JSON line, unless a usage error or a traceback leaves only stderr; a
+traceback's exit code means none of these. Exits: 0 pass (report: only that it was read), 1 the command failed or a
+board did not run (run and commission left it restored or untouched), 2 refused before any hardware access, 3 a
+session command (--under-hold) whose hold the lock record shows no live holder of, 4 a cleanup could not be proven
+(run and commission release the board, a session command keeps its hold) or the run was aborted. Past the hold check,
+restore --release exits only 0, 5 not released (the hold may still stand) or 6 not restored (released). An unproven
+cleanup or failed restore is logged in the board's cleanup log; look for a failed write of it in the command's output.
 
 This file is the core's HIL profile for agentrc's arduino_hil.py (the `arduino` skill): its tests are that engine's
 shared core battery (CORE_TESTS) over the HIL sketches' serial protocol (test/hil/core_cdc/core_cdc.ino,
