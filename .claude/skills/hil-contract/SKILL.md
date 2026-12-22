@@ -1,14 +1,21 @@
 ---
 name: hil-contract
-description: The Adafruit SAMD core HIL contract, under agentrc's `hil` rules. Use when running the core's HIL battery on rig boards (Metro M4 Express on the ci.lan farm, a dev PC's SAMD21 board), when a HIL run fails, hangs or reports a board locked, when reading its report, or for a manual session (flash, GDB, console, a check, a command) on a rig board from hw-validator or hw-debugger.
+description: The Adafruit SAMD core HIL contract, under agentrc's `hil` rules. Use when running the core's HIL battery on rig boards (Metro M4 Express on the ci.lan farm, a dev PC's SAMD21 board), when a HIL run fails, hangs or reports a board locked, when reading its report, or for a manual session (flash, GDB, a check, a command) on a rig board from hw-validator or hw-debugger.
 ---
 
 # HIL contract
 
 Read agentrc's `hil` skill first; this page supplies its contract sections. The mechanics are agentrc's `arduino`
-skill (`arduino_hil.py`, `arduino_remote.py`), shared with Adafruit TinyUSB Arduino and Adafruit SPIFlash, whose HIL
-contracts have the same commands, budgets, session rules and recovery; this page names what is this core's. Manual
-runs only: no CI job runs this battery. Scripts, all in `scripts/`, each with its usage in its docstring:
+skill (`arduino_hil.py`, `arduino_remote.py`). The commands, budgets, session rules, report and recovery
+are Adafruit TinyUSB Arduino's HIL contract's, which the command below prints; read it too. This page names what is this
+core's.
+
+```bash
+gh api -H 'Accept: application/vnd.github.raw' \
+  repos/adafruit/Adafruit_TinyUSB_Arduino/contents/.claude/skills/hil-contract/SKILL.md
+```
+
+Manual runs only: no CI job runs this battery. Scripts, all in `scripts/`, each with its usage in its docstring:
 
 - `hil_test.py`: the harness on the host with the boards (this core's profile; its tests are the `arduino` skill's
   shared core battery).
@@ -36,13 +43,12 @@ ci.lan has no arduino-cli and no checkout of this core: firmware is built on the
 each requested board not-run naming the missing file.
 
 A roster entry is the `arduino` skill's (`name`, the board's name in agentrc's board registry and its lock; `uid`, the
-DUT's USB serial; `usb_port`; `probe`, its debug probe's serial, whose registry entry supplies the flasher and any
+DUT's USB serial; `probe`, its debug probe's serial, whose registry entry supplies the flasher and any
 `debug` route, or a dev PC's unregistered board's own `flasher` and `debug`) plus `arduino.tests`:
 `["cdc_arduino", "cdc_tinyusb", "timing"]`.
 A board's name must be a rig board of the build profile (`metro_m4_express`, `metro_m0_express`).
 
-ci.lan's `metro_m4_express` is also on tinyusb's roster, tinyuf2's, Adafruit TinyUSB Arduino's and Adafruit
-SPIFlash's. This contract performs no rig-wide operation. **Farm check**: tinyusb's launcher,
+This contract performs no rig-wide operation. **Farm check**: tinyusb's launcher,
 `ssh ci.lan 'cd ~/code/tinyusb && python3 test/hil/helper/hil_farm_check.py -b <board>...'`.
 
 ## Selection
@@ -100,8 +106,7 @@ On the dev PC with the board: `python3 $H/hil_test.py run [-b BOARD]... test/hil
 
 ## Reservation
 
-As the `arduino` skill's Locks: the board lock `/tmp/tinyusb-hil-locks/<name>.lock` and the pending kind
-`arduino-hil` are shared with tinyusb, tinyuf2, Adafruit TinyUSB Arduino and Adafruit SPIFlash. `hil_test.py run` and
+As the `arduino` skill's Locks, with the board lock `/tmp/tinyusb-hil-locks/<name>.lock`. `hil_test.py run` and
 `commission` lock each board themselves; a manual session holds it under a reason unique to its attempt,
 `arduino-hil session <attempt dir> <token>`. Cleanup state is `core_cdc` flashed and checked, every child proven
 ended, and the hold released.
