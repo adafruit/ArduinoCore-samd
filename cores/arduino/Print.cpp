@@ -320,11 +320,13 @@ size_t Print::printULLNumber(unsigned long long n64, uint8_t base)
     n16 = qq;
   } while (n16 > 0);
 
-  size_t bytes = i;
-  for (; i > 0; i--)
-    write((char) (buf[i - 1] < 10 ?
+  size_t bytes = 0;
+  for (; i > 0; i--) {
+    if (write((char) (buf[i - 1] < 10 ?
     '0' + buf[i - 1] :
-    'A' + buf[i - 1] - 10));
+    'A' + buf[i - 1] - 10))) bytes++;
+    else break;
+  }
 
   return bytes;
 }
