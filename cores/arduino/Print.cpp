@@ -313,12 +313,12 @@ size_t Print::printULLNumber(unsigned long long n64, uint8_t base)
   }
 
   uint16_t n16 = n64;
-  while (n16 > 0)
+  do
   {
     uint16_t qq = n16/base;
     buf[i++] = n16 - qq*base;
     n16 = qq;
-  }
+  } while (n16 > 0);
 
   size_t bytes = i;
   for (; i > 0; i--)
