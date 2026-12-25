@@ -20,6 +20,7 @@
 #if defined(USBCON)
 
 #include <Arduino.h>
+#include "wiring_private.h"
 
 // there are ~slight~ CMSIS differences :/
 #ifdef __SAMR21G18A__
@@ -369,6 +370,7 @@ void USBDeviceClass::init()
 	USB_SetHandler(&UDD_Handler);
 
 	// Reset USB Device
+	USB_StopClockRecovery();
 	usbd.reset();
 
 	usbd.calibrate();
@@ -393,6 +395,7 @@ void USBDeviceClass::init()
 #endif
 
 	usbd.enable();
+	USB_StartClockRecovery();
 
 	initialized = true;
 }
@@ -438,6 +441,7 @@ bool USBDeviceClass::detach()
 bool USBDeviceClass::end() {
 	if (!initialized)
 		return false;
+	USB_StopClockRecovery();
 	usbd.disable();
 	return true;
 }

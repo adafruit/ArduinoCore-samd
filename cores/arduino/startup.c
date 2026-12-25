@@ -20,6 +20,9 @@
 #include "sam.h"
 #include "variant.h"
 
+#include "wiring_private.h"
+
+#include <stdbool.h>
 #include <stdio.h>
 
 // Constants for Clock generators
@@ -110,13 +113,13 @@ void SystemInit( void )
   }
 
 #ifdef CRYSTALLESS
-  /* DFLL Configuration in Open Loop mode with USB clock recovery */
+  /* DFLL Configuration in Open Loop mode, until USB_StartClockRecovery() */
 
   OSCCTRL->DFLLCTRLA.reg = 0;
 
   OSCCTRL->DFLLMUL.reg = OSCCTRL_DFLLMUL_CSTEP( 0x1 ) |
-    OSCCTRL_DFLLMUL_FSTEP( 0x1 ) |
-    OSCCTRL_DFLLMUL_MUL( 0 );
+    OSCCTRL_DFLLMUL_FSTEP( 0xA ) |
+    OSCCTRL_DFLLMUL_MUL( 48000 );
 
   while ( OSCCTRL->DFLLSYNC.reg & OSCCTRL_DFLLSYNC_DFLLMUL )
     {
@@ -137,9 +140,6 @@ void SystemInit( void )
 
   OSCCTRL->DFLLVAL.reg = OSCCTRL->DFLLVAL.reg;
   while( OSCCTRL->DFLLSYNC.bit.DFLLVAL );
-
-  OSCCTRL->DFLLCTRLB.reg = OSCCTRL_DFLLCTRLB_WAITLOCK |
-  OSCCTRL_DFLLCTRLB_CCDIS | OSCCTRL_DFLLCTRLB_USBCRM ;
 
   while ( !OSCCTRL->STATUS.bit.DFLLRDY )
     {
@@ -640,3 +640,38 @@ void SystemInit( void )
     NVMCTRL->CTRLB.bit.MANW = 1;
   #endif
 }
+
+#if defined(__SAMD51__) && defined(CRYSTALLESS)
+static bool writeDfllCtrlB( uint8_t value )
+{
+  // A write is discarded while the previous one synchronizes, about 30 us. Bounded, a board must not hang here: after a
+  // timeout a start leaves the DFLL in open loop, and a stop leaves recovery on with USB off
+  for ( uint32_t i = 0; i < 10000; i++ )
+    {
+      if ( !OSCCTRL->DFLLSYNC.bit.DFLLCTRLB )
+        {
+          OSCCTRL->DFLLCTRLB.reg = value;
+          return true;
+        }
+    }
+
+  return false;
+}
+
+// DS60001507 28.6.4.2: USB must be enabled. Do not wait for a lock or DFLLRDY after this: without a start of frame
+// neither has to come (erratum 2.8.2), and the DFLL keeps its open loop frequency
+void USB_StartClockRecovery( void )
+{
+  uint8_t const ctrlb = OSCCTRL_DFLLCTRLB_CCDIS | OSCCTRL_DFLLCTRLB_USBCRM;
+
+  if ( writeDfllCtrlB( ctrlb ) )
+    {
+      writeDfllCtrlB( ctrlb | OSCCTRL_DFLLCTRLB_MODE );
+    }
+}
+
+void USB_StopClockRecovery( void )
+{
+  writeDfllCtrlB( 0 );
+}
+#endif
