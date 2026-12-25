@@ -318,7 +318,7 @@ SercomDataOrder SERCOM::getDataOrderSPI()
 void SERCOM::setBaudrateSPI(uint8_t divider)
 {
   disableSPI(); // Register is enable-protected
-  sercom->SPI.BAUD.reg = calculateBaudrateSynchronous(freqRef / divider);
+  sercom->SPI.BAUD.reg = (divider - 1) / 2; // SCK = freqRef / (2 * (BAUD + 1)), odd dividers round up
   enableSPI();
 }
 
@@ -378,10 +378,12 @@ bool SERCOM::isDataRegisterEmptySPI()
 
 uint8_t SERCOM::calculateBaudrateSynchronous(uint32_t baudrate)
 {
-  uint16_t b = freqRef / (2 * baudrate);
-  if (b > 0)
-    b--; // Don't -1 on baud calc if already at 0
-  return b;
+  if (baudrate == 0)
+    return 255; // slowest
+
+  // ceil(freqRef / (2 * baudrate)) - 1: round the divisor up so SCK does not exceed baudrate, down to the slowest rate
+  uint32_t b = (freqRef - 1) / 2 / baudrate;
+  return b > 255 ? 255 : b;
 }
 
 
