@@ -271,9 +271,16 @@ uint32_t analogRead(uint32_t pin)
     pin = PIN_A7;
   } else 
 #endif
+#if defined(PIN_A1) && (PIN_A1 != PIN_A0 + 1)
+  // A1.. do not follow A0 on this variant: 1..5 are pin numbers, not channels
+  if (pin == 0) {
+    pin = A0;
+  }
+#else
   if (pin <= 5) {
     pin += A0;
   }
+#endif
 
   pinPeripheral(pin, PIO_ANALOG);
  //ATSAMR, for example, doesn't have a DAC
