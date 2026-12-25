@@ -19,8 +19,6 @@
 #include <Arduino.h>
 #include <wiring_private.h>
 
-#include "utility/DMA.h"
-
 #if defined(__SAMD51__)
 
 #include "utility/SAMD51_I2SDevice.h"
@@ -57,9 +55,10 @@ I2SClass::I2SClass(uint8_t deviceIndex, uint8_t clockGenerator, uint8_t sdPin, u
   _fsPin(fsPin),
 
   _state(I2S_STATE_IDLE),
-  _dmaChannel(-1),
+  _dmaDescriptor(NULL),
   _bitsPerSample(0),
   _dmaTransferInProgress(false),
+  _callbacksPending(0),
 
   _onTransmit(NULL),
   _onReceive(NULL)
@@ -107,15 +106,29 @@ int I2SClass::begin(int mode, long sampleRate, int bitsPerSample, bool driveCloc
       return 0;
   }
 
-  // try to allocate a DMA channel
-  DMA.begin();
-
-  _dmaChannel = DMA.allocateChannel();
-
-  if (_dmaChannel < 0) {
+  // try to allocate a DMA channel, end() keeps it for the next begin()
+  if (_dma.allocate() != DMA_STATUS_OK) {
     // no DMA channel available
     return 0;
   }
+
+  _dma.setAction(DMA_TRIGGER_ACTON_BEAT);
+  _dma.setCallback(I2SClass::onDmaTransferComplete);
+
+  if (_dmaDescriptor == NULL) {
+    // addresses, count, increments and beat size are set later
+    _dmaDescriptor = _dma.addDescriptor(NULL, NULL);
+    if (_dmaDescriptor == NULL) {
+      return 0;
+    }
+  }
+
+  _dmaDescriptor->BTCTRL.bit.BEATSIZE = (bitsPerSample == 32) ? DMA_BEAT_SIZE_WORD :
+                                        (bitsPerSample == 16) ? DMA_BEAT_SIZE_HWORD : DMA_BEAT_SIZE_BYTE;
+
+  // for the user's callbacks, at the priority of the DMA interrupt
+  NVIC_SetPriority(I2S_IRQn, (1 << __NVIC_PRIO_BITS) - 1);
+  NVIC_EnableIRQ(I2S_IRQn);
 
   if (_beginCount == 0) {
     // enable the I2S interface
@@ -178,12 +191,15 @@ int I2SClass::begin(int mode, long sampleRate, int bitsPerSample, bool driveCloc
 
 void I2SClass::end()
 {
-  if (_dmaChannel > -1) {
-    DMA.freeChannel(_dmaChannel);
+  // first, so that a transfer completing now does not start another one
+  _state = I2S_STATE_IDLE;
+
+  if (_dmaDescriptor != NULL) {
+    _dma.abort();
   }
 
-  _state = I2S_STATE_IDLE;
   _dmaTransferInProgress = false;
+  _callbacksPending = 0;
 
   i2sd.disableSerializer(_deviceIndex);
   i2sd.disableClockUnit(_deviceIndex);
@@ -223,11 +239,10 @@ int I2SClass::available()
 
   avail = _doubleBuffer.available();
 
-  if (_dmaTransferInProgress == false && _doubleBuffer.available() == 0) {
-    // no DMA transfer in progress, start a receive process
+  if (_dmaTransferInProgress == false && _doubleBuffer.available() == 0 &&
+      startDma(i2sd.data(_deviceIndex), _doubleBuffer.data(), _doubleBuffer.availableForWrite())) {
+    // no DMA transfer in progress, started a receive process
     _dmaTransferInProgress = true;
-
-    DMA.transfer(_dmaChannel, i2sd.data(_deviceIndex), _doubleBuffer.data(), _doubleBuffer.availableForWrite());
 
     // switch to the next buffer for user output (will be empty)
     _doubleBuffer.swap();
@@ -344,11 +359,10 @@ int I2SClass::read(void* buffer, size_t size)
 
   int read = _doubleBuffer.read(buffer, size);
 
-  if (_dmaTransferInProgress == false && _doubleBuffer.available() == 0) {
-    // no DMA transfer in progress, start a receive process
+  if (_dmaTransferInProgress == false && _doubleBuffer.available() == 0 &&
+      startDma(i2sd.data(_deviceIndex), _doubleBuffer.data(), _doubleBuffer.availableForWrite())) {
+    // no DMA transfer in progress, started a receive process
     _dmaTransferInProgress = true;
-
-    DMA.transfer(_dmaChannel, i2sd.data(_deviceIndex), _doubleBuffer.data(), _doubleBuffer.availableForWrite());
 
     // switch to the next buffer for user output (will be empty)
     _doubleBuffer.swap();
@@ -389,6 +403,9 @@ size_t I2SClass::write(const void *buffer, size_t size)
     enableTransmitter();
   }
 
+  // the DMA transfers whole samples only
+  size -= size % (_bitsPerSample / 8);
+
   uint8_t enableInterrupts = ((__get_PRIMASK() & 0x1) == 0);
   size_t written;
 
@@ -397,11 +414,10 @@ size_t I2SClass::write(const void *buffer, size_t size)
 
   written = _doubleBuffer.write(buffer, size);
 
-  if (_dmaTransferInProgress == false && _doubleBuffer.available()) {
-    // no DMA transfer in progress, start a transmit process
+  if (_dmaTransferInProgress == false && _doubleBuffer.available() &&
+      startDma(_doubleBuffer.data(), i2sd.data(_deviceIndex), _doubleBuffer.available())) {
+    // no DMA transfer in progress, started a transmit process
     _dmaTransferInProgress = true;
-
-    DMA.transfer(_dmaChannel, _doubleBuffer.data(), i2sd.data(_deviceIndex), _doubleBuffer.available());
 
     // switch to the next buffer for input
     _doubleBuffer.swap();
@@ -479,10 +495,9 @@ void I2SClass::enableTransmitter()
   i2sd.enableClockUnit(_deviceIndex);
   i2sd.enableSerializer(_deviceIndex);
 
-  DMA.incSrc(_dmaChannel);
-  DMA.onTransferComplete(_dmaChannel, I2SClass::onDmaTransferComplete);
-  DMA.setTriggerSource(_dmaChannel, i2sd.dmaTriggerSource(_deviceIndex));
-  DMA.setTransferWidth(_dmaChannel, _bitsPerSample);
+  _dmaDescriptor->BTCTRL.bit.SRCINC = 1;
+  _dmaDescriptor->BTCTRL.bit.DSTINC = 0;
+  _dma.setTrigger(i2sd.dmaTriggerSource(_deviceIndex));
 
   _state = I2S_STATE_TRANSMITTER;
 }
@@ -493,12 +508,22 @@ void I2SClass::enableReceiver()
   i2sd.enableClockUnit(_deviceIndex);
   i2sd.enableSerializer(_deviceIndex);
 
-  DMA.incDst(_dmaChannel);
-  DMA.onTransferComplete(_dmaChannel, I2SClass::onDmaTransferComplete);
-  DMA.setTriggerSource(_dmaChannel, i2sd.dmaTriggerSource(_deviceIndex));
-  DMA.setTransferWidth(_dmaChannel, _bitsPerSample);
+  _dmaDescriptor->BTCTRL.bit.SRCINC = 0;
+  _dmaDescriptor->BTCTRL.bit.DSTINC = 1;
+  _dma.setTrigger(i2sd.dmaTriggerSource(_deviceIndex));
 
   _state = I2S_STATE_RECEIVER;
+}
+
+// Interrupts must be disabled
+bool I2SClass::startDma(void *src, void *dst, size_t size)
+{
+  _dma.changeDescriptor(_dmaDescriptor, src, dst, size / (_bitsPerSample / 8));
+
+  // startJob() checks the busy flag of the selected channel, which may be another library's
+  DMAC->CHID.bit.ID = _dma.getChannel();
+  DMAC->CHINTFLAG.reg = DMAC_CHINTFLAG_TCMPL; // end() in a callback can leave a completed transfer behind
+  return _dma.startJob() == DMA_STATUS_OK;
 }
 
 void I2SClass::onTransferComplete(void)
@@ -506,10 +531,9 @@ void I2SClass::onTransferComplete(void)
   if (_state == I2S_STATE_TRANSMITTER) {
     // transmit complete
 
-    if (_doubleBuffer.available()) {
-      // output is available to transfer, start the DMA process for the current buffer
-
-      DMA.transfer(_dmaChannel, _doubleBuffer.data(), i2sd.data(_deviceIndex), _doubleBuffer.available());
+    if (_doubleBuffer.available() &&
+        startDma(_doubleBuffer.data(), i2sd.data(_deviceIndex), _doubleBuffer.available())) {
+      // output was available to transfer, started the DMA process for the current buffer
 
       // swap to the next user buffer for input
       _doubleBuffer.swap();
@@ -517,17 +541,12 @@ void I2SClass::onTransferComplete(void)
       // no user data buffered to send
       _dmaTransferInProgress = false;
     }
-
-    // call the users transmit callback if provided
-    if (_onTransmit) {
-      _onTransmit();
-    }
-  } else {
+  } else if (_state == I2S_STATE_RECEIVER) {
     // receive complete
 
-    if (_doubleBuffer.available() == 0) {
-      // the user has read all the current input, start the DMA process to fill it again
-      DMA.transfer(_dmaChannel, i2sd.data(_deviceIndex), _doubleBuffer.data(), _doubleBuffer.availableForWrite());
+    if (_doubleBuffer.available() == 0 &&
+        startDma(i2sd.data(_deviceIndex), _doubleBuffer.data(), _doubleBuffer.availableForWrite())) {
+      // the user has read all the current input, started the DMA process to fill it again
 
       // swap to the next buffer that has previously been filled, so that the user can read it
       _doubleBuffer.swap(_doubleBuffer.availableForWrite());
@@ -535,7 +554,31 @@ void I2SClass::onTransferComplete(void)
       // user has not read current data, no free buffer to transfer into
       _dmaTransferInProgress = false;
     }
+  }
 
+  // Adafruit_ZeroDMA calls this with interrupts disabled. Run the user's callback in the I2S interrupt, which this
+  // library does not use otherwise: there millis(), Serial and other ZeroDMA users work.
+  _callbacksPending++;
+  NVIC_SetPendingIRQ(I2S_IRQn);
+}
+
+void I2SClass::onService(void)
+{
+  if (_callbacksPending == 0) {
+    return;
+  }
+
+  // one callback for each transfer, also when several completed before this interrupt could run
+  if (--_callbacksPending) {
+    NVIC_SetPendingIRQ(I2S_IRQn);
+  }
+
+  if (_state == I2S_STATE_TRANSMITTER) {
+    // call the users transmit callback if provided
+    if (_onTransmit) {
+      _onTransmit();
+    }
+  } else if (_state == I2S_STATE_RECEIVER) {
     // call the users receveive callback if provided
     if (_onReceive) {
       _onReceive();
@@ -543,10 +586,10 @@ void I2SClass::onTransferComplete(void)
   }
 }
 
-void I2SClass::onDmaTransferComplete(int channel)
+void I2SClass::onDmaTransferComplete(Adafruit_ZeroDMA *dma)
 {
 #if I2S_INTERFACES_COUNT > 0
-  if (I2S._dmaChannel == channel) {
+  if (&I2S._dma == dma) {
     I2S.onTransferComplete();
   }
 #endif
@@ -554,4 +597,9 @@ void I2SClass::onDmaTransferComplete(int channel)
 
 #if I2S_INTERFACES_COUNT > 0
 I2SClass I2S(I2S_DEVICE, I2S_CLOCK_GENERATOR, PIN_I2S_SD, PIN_I2S_SCK, PIN_I2S_FS);
+
+void I2S_Handler(void)
+{
+  I2S.onService();
+}
 #endif
