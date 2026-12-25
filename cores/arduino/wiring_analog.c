@@ -27,12 +27,14 @@ extern "C" {
 static int _readResolution = 10;
 static int _ADCResolution = 10;
 
+// Bits of the values analogWrite() takes. Until analogWriteResolution() sets both, PWM takes 8 bits
+// and a DAC its own resolution.
+static int _pwmWriteResolution = 8;
 #if defined(__SAMD51__)
-static int _writeResolution = 12;
+static int _dacWriteResolution = 12;
 static int _dacResolution = 12;
 #else
-static int _writeResolution = 8;
-//static int _dacResolution = 10;
+static int _dacWriteResolution = 10;
 #endif
 
 
@@ -111,7 +113,8 @@ void analogReadResolution(int res)
 
 void analogWriteResolution(int res)
 {
-  _writeResolution = res;
+  _pwmWriteResolution = res;
+  _dacWriteResolution = res;
 }
 
 static inline uint32_t mapResolution(uint32_t value, uint32_t from, uint32_t to)
@@ -420,7 +423,7 @@ void analogWrite(uint32_t pin, uint32_t value)
 
 #if defined(__SAMD51__)
 
-	    value = mapResolution(value, _writeResolution, _dacResolution);
+	    value = mapResolution(value, _dacWriteResolution, _dacResolution);
 
 
 			uint8_t channel = (pin == PIN_DAC0 ? 0 : 1);
@@ -475,6 +478,8 @@ void analogWrite(uint32_t pin, uint32_t value)
 
 
 #else
+			value = mapResolution(value, _dacWriteResolution, 10);
+
 			syncDAC();
 			DAC->DATA.reg = value & 0x3FF;  // DAC on 10 bits.
 			syncDAC();
@@ -488,6 +493,7 @@ void analogWrite(uint32_t pin, uint32_t value)
 
 #if defined(__SAMD51__)
 	if(attr & (PIN_ATTR_PWM_E|PIN_ATTR_PWM_F|PIN_ATTR_PWM_G)){
+		value = mapResolution(value, _pwmWriteResolution, 8);
 
 		uint32_t tcNum = GetTCNumber(pinDesc.ulPWMChannel);
 		uint8_t tcChannel = GetTCChannelNumber(pinDesc.ulPWMChannel);
@@ -582,7 +588,7 @@ void analogWrite(uint32_t pin, uint32_t value)
 
   if ((attr & PIN_ATTR_PWM) == PIN_ATTR_PWM)
 	  {
-	  value = mapResolution(value, _writeResolution, 16);
+	  value = mapResolution(value, _pwmWriteResolution, 16);
 
 	  uint32_t tcNum = GetTCNumber(pinDesc.ulPWMChannel);
 	  uint8_t tcChannel = GetTCChannelNumber(pinDesc.ulPWMChannel);
@@ -677,7 +683,7 @@ void analogWrite(uint32_t pin, uint32_t value)
 
   // -- Defaults to digital write
   pinMode(pin, OUTPUT);
-  value = mapResolution(value, _writeResolution, 8);
+  value = mapResolution(value, _pwmWriteResolution, 8);
   if (value < 128) {
     digitalWrite(pin, LOW);
   } else {
