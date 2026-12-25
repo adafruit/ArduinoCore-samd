@@ -571,8 +571,8 @@ void USBDeviceClass::stall(uint32_t ep)
 	// TODO: test
 	// TODO: use .bit. notation
 
-	// Stall endpoint
-	USB->DEVICE.DeviceEndpoint[ep].EPSTATUSSET.reg = USB_DEVICE_EPSTATUSSET_STALLRQ(2);
+	// Stall endpoint, for EP0 also the OUT data the host still sends
+	USB->DEVICE.DeviceEndpoint[ep].EPSTATUSSET.reg = USB_DEVICE_EPSTATUSSET_STALLRQ(ep == EP0 ? 3 : 2);
 }
 
 bool USBDeviceClass::connected()
@@ -584,24 +584,40 @@ bool USBDeviceClass::connected()
 }
 
 
+// Data bytes of the current control request still to receive
+static uint16_t ctrlOutLeft = 0;
+
+// Time in us the current control request may still wait for its data, 0 once that failed
+static uint32_t ctrlOutWait = 0;
+
+// A new SETUP packet or a bus reset ends the current control request
+static bool ctrlAborted()
+{
+	return usbd.epBank0IsSetupReceived(EP0) || usbd.isEndOfResetInterrupt();
+}
+
+// Receives one packet of at most 64 bytes. Returns 0 when no more data comes.
 uint32_t USBDeviceClass::recvControl(void *_data, uint32_t len)
 {
 	uint8_t *data = reinterpret_cast<uint8_t *>(_data);
 
-	// The RAM Buffer is empty: we can receive data
-	usbd.epBank0ResetReady(0);
+	if (ctrlOutLeft == 0)
+		return 0;
 
-	//usbd.epBank0AckSetupReceived(0);
-	uint32_t read = armRecvCtrlOUT(0);
+	uint32_t read = armRecvCtrlOUT(EP0);
+
+	// A short packet is the last one
+	ctrlOutLeft = (read == 64 && ctrlOutLeft > 64) ? ctrlOutLeft - 64 : 0;
+
 	if (read > len)
 		read = len;
-	//while (!usbd.epBank0AckTransferComplete(0)) {}
 	uint8_t *buffer = udd_ep_out_cache_buffer[0];
 	for (uint32_t i=0; i<read; i++) {
 		data[i] = buffer[i];
 	}
 
-	return read;
+	// A SETUP packet overwrites the buffer at any time
+	return ctrlAborted() ? 0 : read;
 }
 
 // Number of bytes, assumes a rx endpoint
@@ -667,19 +683,34 @@ int USBDeviceClass::recv(uint32_t ep)
 	}
 }
 
-uint8_t USBDeviceClass::armRecvCtrlOUT(uint32_t ep)
+// Opens bank 0 for one packet. Until then the host gets a NAK, and the bank closes again by itself.
+static void openCtrlOUT(uint32_t ep)
 {
 	// Get endpoint configuration from setting register
 	usbd.epBank0SetAddress(ep, &udd_ep_out_cache_buffer[ep]);
 	usbd.epBank0SetMultiPacketSize(ep, 64); // must be a multiple of the endpoint size
 	usbd.epBank0SetByteCount(ep, 0);
+	usbd.epBank0AckTransferComplete(ep);
 
 	usbd.epBank0ResetReady(ep);
+}
+
+uint8_t USBDeviceClass::armRecvCtrlOUT(uint32_t ep)
+{
+	if (!ctrlAborted())
+		openCtrlOUT(ep);
 
 	// Wait OUT
-	while (!usbd.epBank0IsReady(ep)) {}
-	while (!usbd.epBank0IsTransferComplete(ep)) {}
-	return usbd.epBank0ByteCount(ep);
+	while (ctrlOutWait > 0 && !ctrlAborted()) {
+		if (usbd.epBank0IsTransferComplete(ep))
+			return usbd.epBank0ByteCount(ep);
+		delayMicroseconds(10);
+		ctrlOutWait -= 10;
+	}
+
+	ctrlOutWait = 0;
+	usbd.epBank0SetReady(ep);
+	return 0;
 }
 
 uint8_t USBDeviceClass::armRecv(uint32_t ep)
@@ -973,24 +1004,37 @@ void USBDeviceClass::ISRHandler()
 	// Endpoint 0 Received Setup interrupt
 	if (usbd.epBank0IsSetupReceived(0))
 	{
+		// Undo what the previous request may have answered, stalled or opened after this SETUP packet arrived
+		USB->DEVICE.DeviceEndpoint[0].EPSTATUSCLR.reg = USB_DEVICE_EPSTATUSCLR_BK1RDY | USB_DEVICE_EPSTATUSCLR_STALLRQ(3);
+		usbd.epBank0SetReady(0);
+
+		// Copy it first: once the flag is cleared, the next SETUP packet can overwrite the buffer
+		USBSetup setup = *reinterpret_cast<USBSetup *>(udd_ep_out_cache_buffer[0]);
+
 		usbd.epBank0AckSetupReceived(0);
 
-		USBSetup *setup = reinterpret_cast<USBSetup *>(udd_ep_out_cache_buffer[0]);
-
-		/* Clear the Bank 0 ready flag on Control OUT */
-		// The RAM Buffer is empty: we can receive data
-		usbd.epBank0ResetReady(0);
+		bool in = setup.bmRequestType & REQUEST_DEVICETOHOST;
+		ctrlOutLeft = in ? 0 : setup.wLength;
+		ctrlOutWait = 500000;
 
 		bool ok;
-		if (REQUEST_STANDARD == (setup->bmRequestType & REQUEST_TYPE)) {
+		if (REQUEST_STANDARD == (setup.bmRequestType & REQUEST_TYPE)) {
 			// Standard Requests
-			ok = handleStandardSetup(*setup);
+			ok = handleStandardSetup(setup);
 		} else {
 			// Class Interface Requests
-			ok = handleClassInterfaceSetup(*setup);
+			ok = handleClassInterfaceSetup(setup);
 		}
 
-		if (ok) {
+		// Drop the data the handler did not read, the host sends all of it before the status stage
+		while (ok && ctrlOutLeft > 0)
+			recvControl(NULL, 0);
+
+		if (ctrlAborted()) {
+			// The endpoint belongs to the next request
+		} else if (ok && ctrlOutWait > 0) {
+			if (in)
+				openCtrlOUT(EP0); // status stage
 			usbd.epBank1SetReady(0);
 		} else {
 			stall(0);
