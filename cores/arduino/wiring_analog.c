@@ -575,6 +575,17 @@ void analogWrite(uint32_t pin, uint32_t value)
 				// A disabled or stopped counter, or LUPD, would keep it from loading.
 				while ((TCCx->SYNCBUSY.reg & TCC_SYNCBUSY_CC(1ul << tcChannel))
 				       && TCCx->CTRLA.bit.ENABLE && !TCCx->STATUS.bit.STOP);
+				// Still pending: the counter is off, or restarted but yet to count. Discard the previous value.
+				if (TCCx->SYNCBUSY.reg & TCC_SYNCBUSY_CC(1ul << tcChannel)) {
+					// CCBUFV can only be cleared while LUPD is set
+					TCCx->CTRLBSET.reg = TCC_CTRLBSET_LUPD;
+					while (TCCx->SYNCBUSY.bit.CTRLB);
+					// 32-bit write only (erratum 2.21.9)
+					TCCx->STATUS.reg = TCC_STATUS_CCBUFV(1ul << tcChannel);
+					while (TCCx->SYNCBUSY.bit.STATUS);
+					TCCx->CTRLBCLR.reg = TCC_CTRLBCLR_LUPD;
+					while (TCCx->SYNCBUSY.bit.CTRLB);
+				}
 				TCCx->CCBUF[tcChannel].reg = (uint32_t) value;
 				}
 		}
