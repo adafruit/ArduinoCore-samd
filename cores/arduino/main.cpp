@@ -18,6 +18,7 @@
 
 #define ARDUINO_MAIN
 #include "Arduino.h"
+#include "wiring_private.h"
 
 // Weak empty variant initialization function.
 // May be redefined by variant files.
@@ -42,6 +43,7 @@ int main( void )
 
 #if defined(USE_TINYUSB)
   TinyUSB_Device_Init(0);
+  if (TinyUSB_Device_Init) USB_StartClockRecovery(); // no USB if the sketch does not include Adafruit_TinyUSB.h
 #elif defined(USBCON)
   USBDevice.init();
   USBDevice.attach();
