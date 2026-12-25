@@ -103,6 +103,17 @@ void digitalWrite( uint32_t ulPin, uint32_t ulVal )
     break ;
   }
 
+  // End the PWM of an earlier analogWrite(): with its level set, give the pin back to PORT.
+  // The timer keeps running for its other pins. An input may be a timer's capture pin, so leave it alone.
+  if ( PORT->Group[port].PINCFG[pin].bit.PMUXEN && (PORT->Group[port].DIRSET.reg & pinMask) )
+  {
+    uint32_t peripheral = (PORT->Group[port].PMUX[pin >> 1].reg >> ((pin & 1) * 4)) & 0xF;
+    if ( peripheral >= PIO_TIMER && peripheral < PIO_COM )
+    {
+      PORT->Group[port].PINCFG[pin].bit.PMUXEN = 0;
+    }
+  }
+
   return ;
 }
 

@@ -500,6 +500,9 @@ void analogWrite(uint32_t pin, uint32_t value)
 		else if(attr & PIN_ATTR_PWM_G)
 			pinPeripheral(pin, PIO_TCC_PDEC);
 
+		// Has no effect while the timer drives the pin: a later digitalWrite() needs it
+		PORT->Group[pinDesc.ulPort].DIRSET.reg = 1ul << pinDesc.ulPin;
+
 		if (!tcEnabled[tcNum]) {
 		  tcEnabled[tcNum] = true;
 	      GCLK->PCHCTRL[GCLK_CLKCTRL_IDs[tcNum]].reg = GCLK_PCHCTRL_GEN_GCLK0_Val | (1 << GCLK_PCHCTRL_CHEN_Pos); //use clock generator 0
@@ -605,6 +608,9 @@ void analogWrite(uint32_t pin, uint32_t value)
 	    else{
 	        return;
 	    }
+
+	    // Has no effect while the timer drives the pin: a later digitalWrite() needs it
+	    PORT->Group[pinDesc.ulPort].DIRSET.reg = 1ul << pinDesc.ulPin;
 
 	    if (!tcEnabled[tcNum]) {
 	      tcEnabled[tcNum] = true;
