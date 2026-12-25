@@ -324,12 +324,16 @@ void SystemInit( void )
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
+  // The AC and ADC bus clocks are off after reset, and a CALIB write without them is lost
+  MCLK->APBCMASK.reg |= MCLK_APBCMASK_AC;
+  MCLK->APBDMASK.reg |= MCLK_APBDMASK_ADC0 | MCLK_APBDMASK_ADC1;
+
   /* ----------------------------------------------------------------------------------------------
    * 5) Load AC factory calibration values
    */
 
   uint32_t bias0 = (*((uint32_t *)AC_FUSES_BIAS0_ADDR) & AC_FUSES_BIAS0_Msk) >> AC_FUSES_BIAS0_Pos;
-  AC->CALIB.reg = AC_CALIB_BIAS0(bias0);
+  AC->CALIB.bit.BIAS0 = bias0; // keeps reserved bit 8, which is 1 after reset
 
   /* ----------------------------------------------------------------------------------------------
    * 6) Load ADC factory calibration values
