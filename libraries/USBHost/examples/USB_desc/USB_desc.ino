@@ -230,6 +230,9 @@ byte getconfdescr( byte addr, byte conf )
   }
   while( buf_ptr < buf + total_length ) {  //parsing descriptors
     descr_length = *( buf_ptr );
+    if( descr_length < 2 ) {    //shorter than bLength + bDescriptorType, malformed
+      return( USB_ERROR_FailGetConfDescr );
+    }
     descr_type = *( buf_ptr + 1 );
     switch( descr_type ) {
       case( USB_DESCRIPTOR_CONFIGURATION ):
