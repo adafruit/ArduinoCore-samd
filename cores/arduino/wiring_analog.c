@@ -261,6 +261,37 @@ uint32_t analogRead(uint32_t pin)
 {
   uint32_t valueRead = 0;
 
+  // 8 and up are digital pins too: one that has an ADC channel is read itself, not A8..A15
+  if (g_APinDescription[pin].ulADCChannelNumber == No_ADC_Channel) {
+    switch (pin) {
+#ifdef PIN_A8
+      case 8: pin = PIN_A8; break;
+#endif
+#ifdef PIN_A9
+      case 9: pin = PIN_A9; break;
+#endif
+#ifdef PIN_A10
+      case 10: pin = PIN_A10; break;
+#endif
+#ifdef PIN_A11
+      case 11: pin = PIN_A11; break;
+#endif
+#ifdef PIN_A12
+      case 12: pin = PIN_A12; break;
+#endif
+#ifdef PIN_A13
+      case 13: pin = PIN_A13; break;
+#endif
+#ifdef PIN_A14
+      case 14: pin = PIN_A14; break;
+#endif
+#ifdef PIN_A15
+      case 15: pin = PIN_A15; break;
+#endif
+      default: break;
+    }
+  }
+
 #if defined(PIN_A6)
   if (pin == 6) {
     pin = PIN_A6;
@@ -273,6 +304,10 @@ uint32_t analogRead(uint32_t pin)
 #endif
   if (pin <= 5) {
     pin += A0;
+  }
+
+  if (g_APinDescription[pin].ulADCChannelNumber == No_ADC_Channel) {
+    return 0;
   }
 
   pinPeripheral(pin, PIO_ANALOG);
