@@ -79,6 +79,7 @@ ConfigDescParser<CLASS_ID, SUBCLASS_ID, PROTOCOL_ID, MASK>::ConfigDescParser(Usb
 	dscrLen(0),
 	dscrType(0),
 UseOr(false) {
+	theBuffer.valueSize = 0;
 	theBuffer.pValue = varBuffer;
 	valParser.Initialize(&theBuffer);
 	theSkipper.Initialize(&theBuffer);

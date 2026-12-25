@@ -127,6 +127,7 @@ public:
         rptSize(0),
         rptCount(0),
         pfUsage(NULL) {
+                theBuffer.valueSize = 0;
                 theBuffer.pValue = varBuffer;
                 valParser.Initialize(&theBuffer);
                 theSkipper.Initialize(&theBuffer);
