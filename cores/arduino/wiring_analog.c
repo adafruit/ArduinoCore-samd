@@ -68,6 +68,31 @@ static void syncTCC(Tcc* TCCx) {
 
 #else
 static bool dacEnabled[2];
+static uint16_t dacValue[2]; // DAC->DATA is write-only
+
+// DACCTRL can only be written while the whole DAC is disabled, which also stops the other channel's output.
+// Enabling the DAC again starts no conversion, so write the other channel's value again to restore its output.
+static void dacEnableChannel(uint8_t channel, bool enable) {
+	uint8_t other = channel ^ 1;
+
+	dacEnabled[channel] = enable;
+
+	while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
+	DAC->CTRLA.bit.ENABLE = 0;     // disable DAC
+
+	while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
+	DAC->DACCTRL[channel].bit.ENABLE = enable;
+
+	DAC->CTRLA.bit.ENABLE = 1;     // enable DAC
+	while (DAC->SYNCBUSY.bit.ENABLE);
+
+	if (dacEnabled[other]) {
+		while ( !(DAC->STATUS.reg & (DAC_STATUS_READY0 << other)) );
+
+		while (DAC->SYNCBUSY.reg & (DAC_SYNCBUSY_DATA0 << other));
+		DAC->DATA[other].reg = dacValue[other];
+	}
+}
 #endif
 
 void analogReadResolution(int res)
@@ -284,16 +309,7 @@ uint32_t analogRead(uint32_t pin)
 		uint8_t channel = (pin == PIN_DAC0 ? 0 : 1);
 		
 		if(dacEnabled[channel]){
-			dacEnabled[channel] = false;
-			
-			while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
-			DAC->CTRLA.bit.ENABLE = 0;     // disable DAC
-			
-			while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
-			DAC->DACCTRL[channel].bit.ENABLE = 0;
-			
-			while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
-			DAC->CTRLA.bit.ENABLE = 1;     // enable DAC
+			dacEnableChannel(channel, false);
 		}
 		
 		while (DAC->SYNCBUSY.bit.ENABLE);
@@ -427,17 +443,10 @@ void analogWrite(uint32_t pin, uint32_t value)
 
 			pinPeripheral(pin, PIO_ANALOG);
 
+			dacValue[channel] = value;
+
 			if(!dacEnabled[channel]){
-				dacEnabled[channel] = true;
-
-				while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
-				DAC->CTRLA.bit.ENABLE = 0;     // disable DAC
-
-				while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
-				DAC->DACCTRL[channel].bit.ENABLE = 1;
-
-				while (DAC->SYNCBUSY.bit.ENABLE || DAC->SYNCBUSY.bit.SWRST);
-				DAC->CTRLA.bit.ENABLE = 1;     // enable DAC
+				dacEnableChannel(channel, true);
 
 				if(channel == 0){
 
