@@ -557,6 +557,8 @@ void analogWrite(uint32_t pin, uint32_t value)
 				// Enable TCCx
 				TCCx->CTRLA.bit.ENABLE = 1;
 				while (TCCx->SYNCBUSY.bit.ENABLE);
+				// STOP stays set until the first count, and the CCBUF wait below would take that for stopped
+				while (TCCx->STATUS.bit.STOP);
 			}
 		}
 		else {
@@ -567,11 +569,13 @@ void analogWrite(uint32_t pin, uint32_t value)
 				} else {
 				Tcc* TCCx = (Tcc*) GetTC(pinDesc.ulPWMChannel);
 				while (TCCx->SYNCBUSY.bit.CTRLB);
-				while (TCCx->SYNCBUSY.bit.CC0 || TCCx->SYNCBUSY.bit.CC1);
-				TCCx->CCBUF[tcChannel].reg = (uint32_t) value;
-				while (TCCx->SYNCBUSY.bit.CC0 || TCCx->SYNCBUSY.bit.CC1);
 				TCCx->CTRLBCLR.bit.LUPD = 1;
 				while (TCCx->SYNCBUSY.bit.CTRLB);
+				// Busy until the period ends and loads the previous value; a write before that is lost.
+				// A disabled or stopped counter, or LUPD, would keep it from loading.
+				while ((TCCx->SYNCBUSY.reg & TCC_SYNCBUSY_CC(1ul << tcChannel))
+				       && TCCx->CTRLA.bit.ENABLE && !TCCx->STATUS.bit.STOP);
+				TCCx->CCBUF[tcChannel].reg = (uint32_t) value;
 				}
 		}
 
