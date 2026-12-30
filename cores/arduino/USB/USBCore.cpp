@@ -541,6 +541,9 @@ void USBDeviceClass::initEP(uint32_t ep, uint32_t config)
 		usbd.epBank1SetSize(ep, 64);
 		usbd.epBank1SetAddress(ep, &udd_ep_in_cache_buffer[0]);
 		usbd.epBank1SetType(ep, 1); // CONTROL IN
+		// End a reply that fills its last packet with a zero-length one. Not switched per reply: that comes
+		// too late for a 64-byte one. If the host does not fetch it, the next SETUP drops it.
+		usbd.epBank1EnableAutoZLP(ep);
 
 		// Release OUT EP
 		usbd.epBank0SetMultiPacketSize(ep, 64);
@@ -977,6 +980,12 @@ void USBDeviceClass::ISRHandler()
 
 		USBSetup *setup = reinterpret_cast<USBSetup *>(udd_ep_out_cache_buffer[0]);
 
+		// Read before OUT data can overwrite the SETUP packet
+		uint32_t maxReply = (setup->bmRequestType & REQUEST_DEVICETOHOST) ? setup->wLength : 0;
+
+		// Unless the handler sends data, answer with a zero-length packet, not the previous reply
+		armSend(EP0, setup, 0);
+
 		/* Clear the Bank 0 ready flag on Control OUT */
 		// The RAM Buffer is empty: we can receive data
 		usbd.epBank0ResetReady(0);
@@ -991,6 +1000,8 @@ void USBDeviceClass::ISRHandler()
 		}
 
 		if (ok) {
+			if (usbd.epBank1ByteCount(0) > maxReply)
+				usbd.epBank1SetByteCount(0, maxReply);
 			usbd.epBank1SetReady(0);
 		} else {
 			stall(0);
