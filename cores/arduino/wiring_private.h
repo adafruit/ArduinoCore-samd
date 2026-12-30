@@ -33,6 +33,15 @@ extern "C" {
 
 int pinPeripheral( uint32_t ulPin, EPioType ulPeripheral );
 
+// Lock the 48 MHz clock to the USB host's start of frame, on SAMD51 boards without a crystal
+#if defined(__SAMD51__) && defined(CRYSTALLESS)
+void USB_StartClockRecovery( void );
+void USB_StopClockRecovery( void );
+#else
+static inline void USB_StartClockRecovery( void ) {}
+static inline void USB_StopClockRecovery( void ) {}
+#endif
+
 #ifdef __cplusplus
 } // extern "C"
 

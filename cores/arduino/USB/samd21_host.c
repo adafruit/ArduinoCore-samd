@@ -102,6 +102,9 @@ void UHD_Init(void)
 	}
 #endif
 
+	/* In host mode the start of frame comes from this clock itself */
+	USB_StopClockRecovery();
+
 	/* Reset */
 	USB->HOST.CTRLA.bit.SWRST = 1;
 	while (USB->HOST.SYNCBUSY.bit.SWRST)
