@@ -338,8 +338,11 @@ uint32_t analogRead(uint32_t pin)
   
   adc->SWTRIG.bit.START = 1;
 
-  // Clear the Data Ready flag
-  adc->INTFLAG.reg = ADC_INTFLAG_RESRDY;
+  // Waiting for the 1st conversion to complete: a START written while it still synchronizes is ignored
+  while (adc->INTFLAG.bit.RESRDY == 0);
+
+  // Discard the result: reading it clears RESRDY and keeps the 2nd conversion from setting OVERRUN
+  (void)adc->RESULT.reg;
 
   // Start conversion again, since The first conversion after the reference is changed must not be used.
   adc->SWTRIG.bit.START = 1;
