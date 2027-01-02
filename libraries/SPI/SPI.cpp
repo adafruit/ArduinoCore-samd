@@ -251,7 +251,7 @@ void SPIClass::transfer(void *buf, size_t count)
 // The BTCNT value of a DMA descriptor is an unsigned 16-bit value with a
 // max of 65535. Larger transfers are handled by linked descriptors.
 
-// Pointer to SPIClass object, one per DMA channel. This allows the
+// Pointer to SPIClass object, by read DMA channel. This allows the
 // DMA callback (which has to exist outside the class context) to have
 // a reference back to the originating SPIClass object.
 static SPIClass *spiPtr[DMAC_CH_NUM] = { 0 }; // Legit inits list to NULL
@@ -260,15 +260,14 @@ void SPIClass::dmaCallback(Adafruit_ZeroDMA *dma) {
   // dmaCallback() receives an Adafruit_ZeroDMA object. From this we can get
   // a channel number (0 to DMAC_CH_NUM-1, always unique per ZeroDMA object),
   // then locate the originating SPIClass object using array lookup, setting
-  // the dma_busy element 'false' to indicate end of transfer. Doesn't matter
-  // if it's a read or write transfer...both channels get pointers to it.
+  // the dma_busy element 'false' to indicate end of transfer.
   spiPtr[dma->getChannel()]->dma_busy = false;
 }
 
-// For read-only and read+write transfers, a callback is assigned only
-// to the read channel to indicate end-of-transfer, and the write channel's
-// callback is assigned to this nonsense function (for reasons I'm not
-// entirely sure of, setting the callback to NULL doesn't work).
+// A callback is assigned only to the read channel to indicate
+// end-of-transfer, and the write channel's callback is assigned to this
+// nonsense function (for reasons I'm not entirely sure of, setting the
+// callback to NULL doesn't work).
 static void dmaDoNothingCallback(Adafruit_ZeroDMA *dma) { (void)dma; }
 
 // This could've gone in begin(), but for the sake of organization...
@@ -298,10 +297,7 @@ void SPIClass::dmaAllocate(void) {
       // Both DMA channels (read and write) allocated successfully,
       // set up transfer triggers and other basics...
 
-      // readChannel callback only needs to be set up once.
-      // Unlike the write callback which may get switched on or off,
-      // read callback stays put. In certain cases the read DMA job
-      // just isn't started and the callback is a non-issue then.
+      // Callbacks only need to be set up once.
       readChannel.setTrigger(getDMAC_ID_RX());
       readChannel.setAction(DMA_TRIGGER_ACTON_BEAT);
       readChannel.setCallback(dmaCallback);
@@ -309,7 +305,7 @@ void SPIClass::dmaAllocate(void) {
 
       writeChannel.setTrigger(getDMAC_ID_TX());
       writeChannel.setAction(DMA_TRIGGER_ACTON_BEAT);
-      spiPtr[writeChannel.getChannel()] = this;
+      writeChannel.setCallback(dmaDoNothingCallback);
 
       // One descriptor per channel has already been allocated
       // in Adafruit_ZeroDMA, this just gets pointers to them...
@@ -328,8 +324,9 @@ void SPIClass::dmaAllocate(void) {
         true,                      // Increment source address
         false);                    // Don't increment dest address
       // This is the number of EXTRA descriptors beyond the first.
-      int numReadDescriptors  = ((maxReadBytes  + 65534) / 65535) - 1;
+      // Write-only transfers also read, so both lists have the same length.
       int numWriteDescriptors = ((maxWriteBytes + 65534) / 65535) - 1;
+      int numReadDescriptors  = numWriteDescriptors;
       int totalDescriptors    = numReadDescriptors + numWriteDescriptors;
 
       if(totalDescriptors <= 0) { // Don't need extra descriptors,
@@ -382,6 +379,7 @@ void SPIClass::transfer(const void *txbuf, void *rxbuf, size_t count,
   if(use_dma) { // DMA-BASED TRANSFER YAY ----------------------------------
 
     static const uint8_t dum = 0xFF; // Dummy byte for read-only xfers
+    static uint8_t rxDum;            // Discarded bytes of write-only xfers
 
     // Set up DMA descriptor lists -----------------------------------------
 
@@ -399,7 +397,11 @@ void SPIClass::transfer(const void *txbuf, void *rxbuf, size_t count,
         // Auto-inc addresses in DMA descriptors must point to END of data.
         // Buf pointers would advance at end of loop anyway, do it now...
         rxbuf8 += bytesThisDescriptor;
-        rDesc->DSTADDR.reg = (uint32_t)rxbuf8;
+        rDesc->DSTADDR.reg       = (uint32_t)rxbuf8;
+        rDesc->BTCTRL.bit.DSTINC = 1; // Increment dest pointer
+      } else { // Write-only must still empty the receive buffer
+        rDesc->DSTADDR.reg       = (uint32_t)&rxDum;
+        rDesc->BTCTRL.bit.DSTINC = 0; // Don't increment dest pointer
       }
       if(txbuf) { // Write-only or read+write
         txbuf8 += bytesThisDescriptor; // Same as above
@@ -418,26 +420,15 @@ void SPIClass::transfer(const void *txbuf, void *rxbuf, size_t count,
         rDesc = &extraReadDescriptors[descIdx];  // Update pointers to
         wDesc = &extraWriteDescriptors[descIdx]; // next descriptors
         descIdx++;
-        // A write-only transfer doesn't use the read descriptor list, but
-        // it's quicker to build it (full of nonsense) anyway than to check.
       } else { // No more data, end descriptor linked lists
         rDesc->DESCADDR.reg = wDesc->DESCADDR.reg = 0;
       }
     }
 
-    // Set up DMA transfer job(s) ------------------------------------------
-
-    if(rxbuf) { // Read+write or read-only
-      // End-of-read callback is already set up, disable write CB, start job
-      writeChannel.setCallback(dmaDoNothingCallback);
-      readChannel.startJob();
-    } else { // Write-only, use end-of-write callback
-      writeChannel.setCallback(dmaCallback);
-    }
-
     // Run DMA jobs, blocking if requested ---------------------------------
 
     dma_busy = true;
+    readChannel.startJob();  // All xfers, even write-only, need read job.
     writeChannel.startJob(); // All xfers, even read-only, need write job.
     if(block) {              // If blocking transfer requested,
       while(dma_busy);       // wait for job to finish
