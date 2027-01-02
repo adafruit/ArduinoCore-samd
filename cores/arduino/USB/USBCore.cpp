@@ -597,7 +597,7 @@ uint32_t USBDeviceClass::recvControl(void *_data, uint32_t len)
 		read = len;
 	//while (!usbd.epBank0AckTransferComplete(0)) {}
 	uint8_t *buffer = udd_ep_out_cache_buffer[0];
-	for (uint32_t i=0; i<len; i++) {
+	for (uint32_t i=0; i<read; i++) {
 		data[i] = buffer[i];
 	}
 
@@ -671,7 +671,7 @@ uint8_t USBDeviceClass::armRecvCtrlOUT(uint32_t ep)
 {
 	// Get endpoint configuration from setting register
 	usbd.epBank0SetAddress(ep, &udd_ep_out_cache_buffer[ep]);
-	usbd.epBank0SetMultiPacketSize(ep, 8);
+	usbd.epBank0SetMultiPacketSize(ep, 64); // must be a multiple of the endpoint size
 	usbd.epBank0SetByteCount(ep, 0);
 
 	usbd.epBank0ResetReady(ep);
