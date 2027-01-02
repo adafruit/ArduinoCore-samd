@@ -20,6 +20,7 @@
 #define _I2S_H_INCLUDED
 
 #include <Arduino.h>
+#include <Adafruit_ZeroDMA.h>
 
 #include "utility/I2SDoubleBuffer.h"
 
@@ -57,10 +58,13 @@ public:
 
   size_t write(int);
   size_t write(int32_t);
+  // takes whole samples only, returns the number of bytes taken
   size_t write(const void *buffer, size_t size);
 
   void onTransmit(void(*)(void));
   void onReceive(void(*)(void));
+
+  void onService(void);
 
 private:
   int begin(int mode, long sampleRate, int bitsPerSample, bool driveClock);
@@ -71,9 +75,10 @@ private:
   void enableTransmitter();
   void enableReceiver();
 
+  bool startDma(void *src, void *dst, size_t size);
   void onTransferComplete(void);
 
-  static void onDmaTransferComplete(int);
+  static void onDmaTransferComplete(Adafruit_ZeroDMA *dma);
 
 private:
   typedef enum {
@@ -91,10 +96,12 @@ private:
   uint8_t _fsPin;
 
   i2s_state_t _state;
-  int _dmaChannel;
+  Adafruit_ZeroDMA _dma;
+  DmacDescriptor *_dmaDescriptor;
   int _bitsPerSample;
 
   volatile bool _dmaTransferInProgress;
+  volatile unsigned int _callbacksPending;
   I2SDoubleBuffer _doubleBuffer;
 
   void (*_onTransmit)(void);
