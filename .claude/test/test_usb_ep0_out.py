@@ -1,93 +1,64 @@
 #!/usr/bin/env python3
-"""recvControl() of the Arduino USB stack: the real USBCore.cpp and SAMD21_USBDevice.h, built with the host's g++ for
-SAMD21 against a model of endpoint 0's OUT bank. Hardware timing and the SETUP stage are not modelled."""
+"""recvControl() and armRecvCtrlOUT() of the Arduino USB stack: their text from the real USBCore.cpp, built with the
+host's g++. Everything around them is a model: the class, the endpoint buffers and the register driver `usbd`, which has
+only the calls they make. Hardware timing and the SETUP stage are not modelled."""
+import re
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / 'cores/arduino/USB/USBCore.cpp'
 
-# Any stands for the registers recvControl() does not use: declared, never defined, so using one fails the link.
-ARDUINO_H = r'''
-#pragma once
+MODEL = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-struct Any {
-  static Any reg, bit, ADDEN, APBBMASK, BK0RDY, BK1RDY, CLKCTRL, CTRLA, CTRLB, DADD, DETACH, ENABLE, EORST, EPCFG,
-    EPINTENCLR, EPINTENSET, EPINTSMRY, EPSTATUSSET, EPTYPE0, EPTYPE1, FNUM, Group, INTENCLR, INTENSET, INTFLAG, MODE,
-    PINCFG, PMUX, PMUXEN, RUNSTDBY, RXSTP, SOF, SPDCONF, STALL0, STALL1, STALLRQ0, STALLRQ1, STATUS, SYNCBUSY, TRCPT0,
-    TRCPT1, UPRSM;
-  operator unsigned() const;
-  Any &operator[](unsigned);
-  template <class T> void operator=(T);
-  template <class T> void operator|=(T);
-  template <class T> void operator&=(T);
-};
-extern Any *GCLK, *PM, *PORT, GCLK_CLKCTRL_CLKEN, GCLK_CLKCTRL_GEN_GCLK0, MUX_PA24G_USB_DM, MUX_PA25G_USB_DP,
-  PIN_PA24G_USB_DM, PIN_PA25G_USB_DP, PM_APBBMASK_USB, USB_CTRLA_MODE_DEVICE_Val, USB_CTRLA_MODE_HOST_Val,
-  USB_DEVICE_CTRLB_SPDCONF_FS_Val, USB_DEVICE_CTRLB_SPDCONF_LS_Val, USB_DEVICE_CTRLB_SPDCONF_HS_Val,
-  USB_DEVICE_CTRLB_SPDCONF_HSTM_Val, USB_DEVICE_INTFLAG_EORST, USB_DEVICE_INTFLAG_SOF, USB_DEVICE_EPINTFLAG_RXSTP;
-unsigned GCLK_CLKCTRL_ID(int), USB_DEVICE_EPINTFLAG_STALL(int), USB_DEVICE_EPINTFLAG_TRCPT(int),
-  USB_DEVICE_EPSTATUSSET_STALLRQ(int), microsecondsToClockCycles(unsigned), __get_PRIMASK();
-enum IRQn_Type { USB_IRQn };
-void NVIC_SetPriority(IRQn_Type, unsigned), NVIC_EnableIRQ(IRQn_Type), USB_SetHandler(void (*)()), __disable_irq(),
-  __enable_irq(), __ISB();
-
-#define USB_EPT_NUM 8
-struct UsbDeviceDescriptor {
-  struct {
-    struct { uint32_t reg; } ADDR;
-    struct { struct { uint32_t BYTE_COUNT : 14, MULTI_PACKET_SIZE : 14, SIZE : 3, AUTO_ZLP : 1; } bit; } PCKSIZE;
-  } DeviceDescBank[2];
-  inline static UsbDeviceDescriptor *ep0;
-  UsbDeviceDescriptor() { if (!ep0) ep0 = this; }
-};
-
+uint8_t udd_ep_out_cache_buffer[7][64];
 uint8_t host_data[256];
 unsigned host_pos, host_len;
-bool bank_full = true;
 
-// The host's next packet arrives when the firmware waits for it. BYTE_COUNT is the received length (SAM D21 32.6.2.7,
-// SAM D5x/E5x 38.6.2.7). MULTI_PACKET_SIZE must be a multiple of the endpoint size (32.6.2.8, 38.6.2.8); with any
-// other value the limit below is no documented rule but what a Metro M4 armed with 8 showed: 8 right bytes of 64, wrong
-// ones behind them (0xFF here) and the full length reported.
-bool receive() {
-  if (bank_full) return true;
-  if (host_pos >= host_len) { fputs("waits for a packet the host never sends\n", stderr); exit(1); }
-  auto &bank = UsbDeviceDescriptor::ep0->DeviceDescBank[0];
-  uint8_t *buffer = (uint8_t *)(uintptr_t)bank.ADDR.reg;
-  unsigned size = host_len - host_pos < 64 ? host_len - host_pos : 64, limit = bank.PCKSIZE.bit.MULTI_PACKET_SIZE;
-  memset(buffer, 0xFF, 64);
-  memcpy(buffer, host_data + host_pos, size < limit ? size : limit);
-  host_pos += size;
-  bank.PCKSIZE.bit.BYTE_COUNT = size;
-  return bank_full = true;
-}
+struct {
+  uint8_t *address;
+  uint16_t multi_packet_size, byte_count;
+  bool full = true;
 
-struct Receive { operator bool() { return receive(); } };
-struct Arm { void operator=(int) { bank_full = false; } };
-struct Endpoint : Any {
-  struct { struct : Any { Receive BK0RDY; } bit; } EPSTATUS;
-  struct { struct : Any { Arm BK0RDY; } bit; } EPSTATUSCLR;
-  struct : Any { struct : Any { Receive TRCPT0; } bit; } EPINTFLAG;
-};
-struct UsbDevice : Any { Endpoint DeviceEndpoint[USB_EPT_NUM]; };
-struct { UsbDevice DEVICE; } usb_registers;
-#define USB (&usb_registers)
+  void only_ep0(uint32_t ep) { if (ep != 0) { fputs("uses an endpoint other than 0\n", stderr); exit(1); } }
+  void epBank0SetAddress(uint32_t ep, void *addr) { only_ep0(ep); address = (uint8_t *)addr; }
+  void epBank0SetMultiPacketSize(uint32_t ep, uint16_t size) { only_ep0(ep); multi_packet_size = size; }
+  void epBank0SetByteCount(uint32_t ep, uint16_t count) { only_ep0(ep); byte_count = count; }
+  void epBank0ResetReady(uint32_t ep) { only_ep0(ep); full = false; }
+  bool epBank0IsReady(uint32_t ep) { only_ep0(ep); return receive(); }
+  bool epBank0IsTransferComplete(uint32_t ep) { only_ep0(ep); return receive(); }
+  uint16_t epBank0ByteCount(uint32_t ep) { only_ep0(ep); return byte_count; }
 
-#include "USB/USBDesc.h"
-#include "USB/USBCore.h"
-#include "USB/USBAPI.h"
+  // The host's next packet arrives when the firmware waits for it. BYTE_COUNT is the received length (SAM D21 32.6.2.7,
+  // SAM D5x/E5x 38.6.2.7). MULTI_PACKET_SIZE must be a multiple of the endpoint size (32.6.2.8, 38.6.2.8); with any
+  // other value the limit below is no documented rule but what a Metro M4 armed with 8 showed: 8 right bytes of 64,
+  // wrong ones behind them (0xFF here) and the full length reported.
+  bool receive() {
+    if (full) return true;
+    if (host_pos >= host_len) { fputs("waits for a packet the host never sends\n", stderr); exit(1); }
+    unsigned size = host_len - host_pos < 64 ? host_len - host_pos : 64;
+    memset(address, 0xFF, 64);
+    memcpy(address, host_data + host_pos, size < multi_packet_size ? size : multi_packet_size);
+    host_pos += size;
+    byte_count = size;
+    return full = true;
+  }
+} usbd;
+
+struct USBDeviceClass {
+  uint32_t recvControl(void *data, uint32_t len);
+  uint8_t armRecvCtrlOUT(uint32_t ep);
+} USBDevice;
 '''
 
 # Reads as a sketch does: recvControl() again until the request is complete or a packet is short.
-MAIN_CPP = r'''
-#include "USB/USBCore.cpp"
-
+MAIN = r'''
 int main(int, char **argv) {
   host_len = atoi(argv[1]);
   unsigned len = atoi(argv[2]), got = 0, n;
@@ -101,21 +72,24 @@ int main(int, char **argv) {
 '''
 
 
+def method(name):
+    """The definition of USBDeviceClass::name, up to the first closing brace in column 0."""
+    found = re.findall(rf'^\w[^\n;]*\bUSBDeviceClass::{name}\([^;{{]*\{{.*?^\}}', SOURCE.read_text(encoding='utf-8'),
+                       re.M | re.S)
+    if len(found) != 1:
+        raise AssertionError(f'{len(found)} definitions of USBDeviceClass::{name}() in {SOURCE}, expected 1')
+    return found[0]
+
+
 class ControlOut(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        d = Path(tmp.name)
-        (d / 'Arduino.h').write_text(ARDUINO_H)
-        (d / 'main.cpp').write_text(MAIN_CPP)
-        cls.exe = d / 'main'
-        # The driver keeps buffer addresses in 32 bits: -fpermissive takes the cast, -no-pie keeps them below 4 GB.
-        # A jump table in .rodata would keep unused functions from --gc-sections.
-        flags = ('-std=gnu++17 -w -fpermissive -no-pie -ffunction-sections -fno-jump-tables -Wl,--gc-sections '
-                 '-DUSBCON -D__SAMD21G18A__ -DUSB_VID=0x239A -DUSB_PID=0x8013').split()
-        out = subprocess.run(['g++', *flags, f'-I{d}', f'-I{ROOT / "cores/arduino"}', str(d / 'main.cpp'), '-o',
-                              str(cls.exe)], capture_output=True, text=True, timeout=120)
+        cls.exe = Path(tmp.name) / 'main'
+        code = '\n'.join([MODEL, method('recvControl'), method('armRecvCtrlOUT'), MAIN])
+        out = subprocess.run(['g++', '-std=gnu++11', '-x', 'c++', '-', '-o', str(cls.exe)], input=code,
+                             capture_output=True, text=True, timeout=120)
         if out.returncode:
             raise AssertionError(f'g++ failed:\n{out.stderr[:4000]}')
 
