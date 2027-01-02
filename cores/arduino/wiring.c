@@ -115,7 +115,7 @@ void init( void )
   // Initialize Analog Controller
   // Setting clock
 #if defined(__SAMD51__)
-  //set to 1/(1/(48000000/32) * 6) = 250000 SPS
+  //set to 48000000/32 = 1.5 MHz ADC clock, 6 clocks of sampling plus the 10-bit conversion
 	GCLK->PCHCTRL[ADC0_GCLK_ID].reg = GCLK_PCHCTRL_GEN_GCLK1_Val | (1 << GCLK_PCHCTRL_CHEN_Pos); //use clock generator 1 (48Mhz)
 	GCLK->PCHCTRL[ADC1_GCLK_ID].reg = GCLK_PCHCTRL_GEN_GCLK1_Val | (1 << GCLK_PCHCTRL_CHEN_Pos); //use clock generator 1 (48Mhz)
 	Adc *adcs[] = {ADC0, ADC1};
@@ -157,7 +157,7 @@ void init( void )
 	DAC->DACCTRL[1].bit.REFRESH = 2;
 
 #else
-  //set to 1/(1/(48000000/32) * 6) = 250000 SPS
+  //set to (48000000/32) / (1 + 10/2 bits + 1.5 for DIV2 gain + 5/2 for SAMPLEN) = 150000 SPS
 
   while(GCLK->STATUS.reg & GCLK_STATUS_SYNCBUSY);
 
